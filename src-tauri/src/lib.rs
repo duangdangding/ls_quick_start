@@ -1909,7 +1909,7 @@ fn save_config(state: State<'_, ConfigState>, app: tauri::AppHandle, config: App
         if config.panel_lower_center { position_main_panel(&win, true); }
     }
     sync_tray_pinned(&app, config.always_on_top);
-    apply_window_effect_all(&app, &config.window_effect, config.theme != "light");
+    apply_configured_window_effects(&app, &config);
     let _ = app.emit("config-changed", config);
     Ok(())
 }
@@ -2034,7 +2034,7 @@ fn set_window_effect(app: tauri::AppHandle, state: State<'_, ConfigState>, effec
     cfg.window_effect = effect;
     let cfg_clone = cfg.clone();
     save_config_file(&cfg_clone)?;
-    apply_window_effect_all(&app, &cfg_clone.window_effect, cfg_clone.theme != "light");
+    apply_configured_window_effects(&app, &cfg_clone);
     let _ = app.emit("config-changed", cfg_clone);
     Ok(())
 }
@@ -2235,6 +2235,7 @@ fn set_background_config(
         cfg.clone()
     };
     save_config_file(&snapshot)?;
+    apply_configured_window_effects(&app, &snapshot);
     let _ = app.emit("config-changed", snapshot);
     Ok(())
 }
@@ -2253,6 +2254,7 @@ fn clear_background_image(state: State<'_, ConfigState>, app: tauri::AppHandle) 
         cfg.clone()
     };
     save_config_file(&snapshot)?;
+    apply_configured_window_effects(&app, &snapshot);
     let _ = app.emit("config-changed", snapshot);
     Ok(())
 }
@@ -3279,7 +3281,7 @@ fn recover_unresponsive_panel(app: &tauri::AppHandle, sequence: u64) {
         let (always_on_top, effect, dark) = {
             let state = handle.state::<ConfigState>();
             let config = state.config.lock().unwrap();
-            (config.always_on_top, config.window_effect.clone(), config.theme != "light")
+            (config.always_on_top, main_panel_effect(&config).to_string(), config.theme != "light")
         };
         let builder = tauri::WebviewWindowBuilder::new(
             &handle, "main", tauri::WebviewUrl::App("index.html".into()),
@@ -3430,8 +3432,19 @@ fn toggle_tray_window(app: &tauri::AppHandle) {
     }
 }
 
-fn apply_window_effect_all(app: &tauri::AppHandle, effect: &str, dark: bool) {
+/// 主面板透明开关只改变主窗口：开启后统一启用系统桌面模糊，关闭后恢复原材质。
+/// 背景图启用时透明开关暂时让位，停用或清除背景图后恢复。
+fn main_panel_effect(config: &AppConfig) -> &str {
+    let has_background = config.background.enabled && config.background.has_image;
+    if config.panel_transparent && !has_background { "vibrancy" }
+    else { config.window_effect.as_str() }
+}
+
+fn apply_configured_window_effects(app: &tauri::AppHandle, config: &AppConfig) {
+    let dark = config.theme != "light";
+    let main_effect = main_panel_effect(config);
     for label in ["main", "settings", "game"] {
+        let effect = if label == "main" { main_effect } else { config.window_effect.as_str() };
         if let Some(win) = app.get_webview_window(label) { apply_window_effect(&win, effect, dark); }
     }
 }
@@ -3563,7 +3576,7 @@ pub fn run() {
     let window_height = config.window_height;
     let silent_start = config.silent_start;
     let theme_dark = config.theme != "light";
-    let window_effect_cfg = config.window_effect.clone();
+    let window_effect_cfg = main_panel_effect(&config).to_string();
 
     tauri::Builder::default()
         // 单实例插件必须最先注册：重复启动时新进程直接退出，并在已运行的实例里提示。

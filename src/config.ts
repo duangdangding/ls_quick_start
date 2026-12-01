@@ -23,7 +23,7 @@ export interface AppConfig {
   alwaysOnTop: boolean;
   rememberSize: boolean;
   panelLowerCenter: boolean; // 主面板每次呼出时定位到当前屏幕中下区域
-  panelTransparent: boolean; // 主面板底色透明，仅在未启用背景图时生效
+  panelTransparent: boolean; // 主面板透明，无背景图时显示系统桌面模糊
   windowWidth: number;
   windowHeight: number;
   theme: string; // "dark" | "light"
@@ -90,6 +90,12 @@ export function formatHotkey(hotkey: string): string {
     .replace(/Shift\+/gi, "\u21E7")
     .replace(/Alt\+/gi, "\u2325")
     .replace(/Win\+|Super\+|Meta\+|Cmd\+/gi, "\u2318");
+}
+
+/** 主面板实际材质：透明开关且无背景图时使用系统桌面模糊，否则保持用户所选材质。 */
+export function panelWindowEffect(cfg: AppConfig): string {
+  const hasBackground = !!cfg.background?.enabled && !!cfg.background?.hasImage;
+  return cfg.panelTransparent && !hasBackground ? "vibrancy" : cfg.windowEffect;
 }
 
 /** 应用外观（主题、高亮色、字号、字体）到文档根 */

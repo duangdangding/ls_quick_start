@@ -2,7 +2,7 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open as chooseFile } from "@tauri-apps/plugin-dialog";
 import { emit, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { AppConfig, applyAppearance, applyWindowBackground, applyWindowEffect, isMac, loadConfig, saveConfig } from "./config";
+import { AppConfig, applyAppearance, applyWindowBackground, applyWindowEffect, isMac, loadConfig, panelWindowEffect, saveConfig } from "./config";
 import { autoCheckEnabled, checkUpdate } from "./updater";
 import "./styles.css";
 
@@ -949,7 +949,7 @@ loadConfig().then(async (cfg) => {
   appConfig = cfg;
   viewMode = cfg.viewMode === "list" ? "list" : "card";
   applyAppearance(cfg);
-  applyWindowEffect(cfg.windowEffect, cfg.appleBlur, cfg.appleOpacity);
+  applyWindowEffect(panelWindowEffect(cfg), cfg.appleBlur, cfg.appleOpacity);
   await applyWindowBackground(cfg.background, true);
   pinned = cfg.alwaysOnTop;
   render();
@@ -960,7 +960,7 @@ listen<AppConfig>("config-changed", async (event) => {
   appConfig = cfg;
   appConfig = cfg;
   applyAppearance(cfg);
-  applyWindowEffect(cfg.windowEffect, cfg.appleBlur, cfg.appleOpacity);
+  applyWindowEffect(panelWindowEffect(cfg), cfg.appleBlur, cfg.appleOpacity);
   await applyWindowBackground(cfg.background, true);
   const mode: ViewMode = cfg.viewMode === "list" ? "list" : "card";
   const viewChanged = mode !== viewMode;
