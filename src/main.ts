@@ -15,7 +15,7 @@ window.addEventListener("error", (event) => diagnostic("frontend-error", `${even
 window.addEventListener("unhandledrejection", (event) => diagnostic("frontend-rejection", String(event.reason)));
 
 type SearchCache = { kw: string; kwPy: string; kwIn: string; nm: string; nmPy: string; nmIn: string };
-type Item = { id: string; name: string; keyword: string; description: string; target: string; lnkPath: string | null; groupId: string | null; isEncrypted: boolean; isCmd: boolean; iconPath: string | null; sortOrder: number; createdAt: number; search?: SearchCache };
+type Item = { id: string; name: string; keyword: string; description: string; target: string; lnkPath: string | null; groupId: string | null; isEncrypted: boolean; isCmd: boolean; iconPath: string | null; autoIconPath?: string; sortOrder: number; createdAt: number; search?: SearchCache };
 type Group = { id: string; name: string; sortOrder: number };
 type DesktopEntry = { name: string; sourcePath: string; target: string; isShortcut: boolean; entryType: "shortcut" | "file" | "folder" | "system"; scanIconPath: string | null; folderName: string | null; relPath: string[] };
 type SortBy = "relevance" | "name" | "created" | "type";
@@ -164,11 +164,21 @@ function renderName(name: string, needle: string): string {
   return html;
 }
 let loadSequence = 0;
-let iconsRequest: Promise<ItemIcon[]> | null = null;
+let iconsRequest: { key: string; promise: Promise<ItemIcon[]> } | null = null;
+// 已创建的图片元素跨列表重绘复用，避免每次搜索、切换选中项都重新读取本地图标。
+const iconNodes = new Map<string, HTMLImageElement>();
 function requestIcons() {
-  // 连续呼出时共享同一次图标提取，避免多个 load 重复调用外部命令。
-  if (!iconsRequest) iconsRequest = invoke<ItemIcon[]>("item_icons").finally(() => { iconsRequest = null; });
-  return iconsRequest;
+  // 自定义图标、命令和网址无需后端提取；已有自动图标的条目也不在数据刷新后重复检查。
+  const requestedIds = items.filter((item) => !item.iconPath && !item.autoIconPath && !item.isCmd && !/^https?:\/\//i.test(item.target)).map((item) => item.id).sort();
+  if (!requestedIds.length) return Promise.resolve<ItemIcon[]>([]);
+  const key = requestedIds.join("\0");
+  // 相同缺失集合的并发刷新共享同一次提取，避免重复启动外部图标命令。
+  if (iconsRequest?.key === key) return iconsRequest.promise;
+  const promise = invoke<ItemIcon[]>("item_icons", { ids: requestedIds }).finally(() => {
+    if (iconsRequest?.promise === promise) iconsRequest = null;
+  });
+  iconsRequest = { key, promise };
+  return promise;
 }
 async function load() {
   const sequence = ++loadSequence;
@@ -179,7 +189,13 @@ async function load() {
   ]);
   unlocked = data.unlocked;
   const words = new Map(index.map((entry) => [entry.id, entry]));
-  items = data.items.map((item) => Object.assign(item, words.get(item.id)));
+  const previousItems = new Map(items.map((item) => [item.id, item]));
+  items = data.items.map((item) => {
+    // 自动图标不写回用户自定义图标字段；仅目标未变时沿用，目标修改后重新提取。
+    const previous = previousItems.get(item.id);
+    if (previous?.target === item.target) item.autoIconPath = previous.autoIconPath;
+    return Object.assign(item, words.get(item.id));
+  });
   items.forEach((item) => { item.search = buildSearchCache(item); });
   groups = data.groups; passwordSet = data.passwordSet;
   if (!fixedGroups().some((group) => group.id === activeGroup)) activeGroup = "all";
@@ -190,19 +206,34 @@ async function load() {
     const iconMap = new Map(icons.map((icon) => [icon.id, icon.iconPath]));
     let changed = false;
     items.forEach((item) => {
-      const iconPath = item.iconPath || iconMap.get(item.id);
-      if (iconPath && item.iconPath !== iconPath) { item.iconPath = iconPath; changed = true; }
+      const iconPath = iconMap.get(item.id);
+      if (iconPath && item.autoIconPath !== iconPath) { item.autoIconPath = iconPath; changed = true; }
     });
     if (changed) render(true);
   }).catch((error) => diagnostic("icons-load-failed", String(error)));
 }
-function itemIcon(item: Item) {
-  if (item.iconPath) return `<img src="${escape(convertFileSrc(item.iconPath))}" alt="" />`;
+function itemIcon(item: Item, reusable = false) {
+  const iconPath = item.iconPath || item.autoIconPath;
+  if (iconPath) {
+    const src = convertFileSrc(iconPath);
+    if (reusable && iconNodes.get(item.id)?.getAttribute("src") === src) return `<span data-icon-slot="${escape(item.id)}"></span>`;
+    return `<img src="${escape(src)}" alt="" ${reusable ? `data-icon-image="${escape(item.id)}"` : ""} />`;
+  }
   if (item.isCmd) return "⌘";
   if (/^https?:\/\//.test(item.target)) return "◎";
   if (/\.(exe|bat|cmd|app)$/i.test(item.target)) return "▣";
   if (/\\[^\\]+$/.test(item.target)) return "▰";
   return "▤";
+}
+/** 把占位槽替换回已存在的图片节点；移动 DOM 节点不会重新发起图片请求或解码。 */
+function restoreItemIcons() {
+  document.querySelectorAll<HTMLElement>("[data-icon-slot]").forEach((slot) => {
+    const cached = iconNodes.get(slot.dataset.iconSlot!);
+    if (cached) slot.replaceWith(cached);
+  });
+  document.querySelectorAll<HTMLImageElement>("img[data-icon-image]").forEach((image) => {
+    iconNodes.set(image.dataset.iconImage!, image);
+  });
 }
 /** 搜索词可当作「运行」输入时返回原文（仿 Win+R：UNC 路径 / URL / 盘符路径 / shell: / 命令名，可带参数），否则返回 null */
 function runCandidate(): string | null {
@@ -247,9 +278,10 @@ function render(keepScroll = false) {
     <nav id="tabs">${fixedGroups().map((group) => `<button class="tab ${group.id === activeGroup ? "active" : ""} ${group.id === encryptedId ? "lock" : ""}" data-group="${group.id}" draggable="${groups.some((normal) => normal.id === group.id)}">${group.id === encryptedId ? (unlocked ? "🔓" : "🔒") : ""}${escape(group.name)}</button>`).join("")}<button class="add-group" data-action="new-group" title="新建分组">＋</button></nav>
     <section class="toolbar"><span>${opening ? `<i class="loading-dot"></i>正在打开…` : activeGroup === encryptedId && !unlocked ? "加密分组已锁定" : `共 ${shown.length} 项`}</span><label>排序 <select id="sort"><option value="relevance">匹配度</option><option value="name">名称</option><option value="created">添加时间</option><option value="type">类型</option></select></label><div class="view-toggle"><button data-view="card" class="${viewMode === "card" ? "active" : ""}" title="卡片视图">▦</button><button data-view="list" class="${viewMode === "list" ? "active" : ""}" title="列表视图">☰</button></div><button data-action="select-mode" class="${selectMode ? "active" : ""}" title="多选条目">${selectMode ? "退出多选" : "多选"}</button>${activeGroup === encryptedId ? `${unlocked ? `<button data-action="lock" title="立即锁定加密分组，再次查看需输入密码">加密</button>` : ""}<button data-action="password">${unlocked ? "重置密码" : passwordSet ? "解锁" : "设置密码"}</button>` : ""}</section>
     ${selectMode ? `<section class="bulk-bar"><span>已选 ${selectedIds.size} 项</span><div class="bulk-actions"><button data-action="select-all">全选</button><button data-action="select-invert">反选</button><button data-action="select-none">清空</button><button data-action="move-items" ${selectedIds.size ? "" : "disabled"}>移动到分组</button><button class="danger" data-action="delete-items" ${selectedIds.size ? "" : "disabled"}>删除</button></div></section>` : ""}
-    <section id="grid" class="grid ${viewMode === "list" ? "list" : ""}">${activeGroup === encryptedId && !unlocked ? `<div class="locked"><b>🔒 加密分组</b><p>解锁后才会显示其中的启动项，并参与「全部」搜索。</p><button class="primary" data-action="password">${passwordSet ? "输入密码解锁" : "设置访问密码"}</button></div>` : shown.length || run ? shown.map((item, index) => { const needle = query.trim().toLowerCase(); const picked = selectedIds.has(item.id); return `<article class="card ${!selectMode && index === selected ? "selected" : ""} ${picked ? "picked" : ""}" data-id="${item.id}"><div class="icon${selectMode ? " pick" : ""}">${itemIcon(item)}${selectMode && picked ? `<i class="pick-mark">✓</i>` : ""}</div><div class="card-text"><b>${renderName(item.name, needle)}</b>${item.keyword ? `<em class="keyword" title="关键字">${renderName(item.keyword, needle)}</em>` : ""}${activeGroup === "all" ? `<i class="group-tag" title="所属分组">${escape(groupLabel(item.groupId))}</i>` : ""}<span>${escape(item.isCmd ? cmdLabel : item.target)}</span></div>${selectMode ? "" : `<button class="more" data-menu="${item.id}" title="更多">⋯</button>`}</article>`; }).join("") + runCardHtml(run, !selectMode && selected === shown.length) : `<div class="empty"><i class="empty-icon">🗂️</i><b>这里还没有启动项</b><p>点击“添加”，或使用扫描导入批量添加。</p></div>`}</section>
+    <section id="grid" class="grid ${viewMode === "list" ? "list" : ""}">${activeGroup === encryptedId && !unlocked ? `<div class="locked"><b>🔒 加密分组</b><p>解锁后才会显示其中的启动项，并参与「全部」搜索。</p><button class="primary" data-action="password">${passwordSet ? "输入密码解锁" : "设置访问密码"}</button></div>` : shown.length || run ? shown.map((item, index) => { const needle = query.trim().toLowerCase(); const picked = selectedIds.has(item.id); return `<article class="card ${!selectMode && index === selected ? "selected" : ""} ${picked ? "picked" : ""}" data-id="${item.id}"><div class="icon${selectMode ? " pick" : ""}">${itemIcon(item, true)}${selectMode && picked ? `<i class="pick-mark">✓</i>` : ""}</div><div class="card-text"><b>${renderName(item.name, needle)}</b>${item.keyword ? `<em class="keyword" title="关键字">${renderName(item.keyword, needle)}</em>` : ""}${activeGroup === "all" ? `<i class="group-tag" title="所属分组">${escape(groupLabel(item.groupId))}</i>` : ""}<span>${escape(item.isCmd ? cmdLabel : item.target)}</span></div>${selectMode ? "" : `<button class="more" data-menu="${item.id}" title="更多">⋯</button>`}</article>`; }).join("") + runCardHtml(run, !selectMode && selected === shown.length) : `<div class="empty"><i class="empty-icon">🗂️</i><b>这里还没有启动项</b><p>点击“添加”，或使用扫描导入批量添加。</p></div>`}</section>
     <footer>${run ? `Enter 运行「${escape(run)}」 · 方向键切换` : "右键空白处即可添加 · Enter 打开 · 方向键切换"}</footer>
   </section>`;
+  restoreItemIcons();
   const input = document.querySelector<HTMLInputElement>("#search")!;
   input.addEventListener("compositionstart", () => { composingSearch = true; });
   input.addEventListener("compositionend", () => { composingSearch = false; query = input.value; selected = 0; searchSelection = [input.selectionStart ?? query.length, input.selectionEnd ?? query.length]; render(); });

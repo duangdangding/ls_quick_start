@@ -1848,8 +1848,10 @@ async fn export_items(data: State<'_, AppData>, request: ExportRequest) -> Resul
 /// 补齐缺失的条目图标。声明为 async + spawn_blocking：图标提取要调用外部命令
 /// （Windows PowerShell / macOS sips、osascript），同步命令会在主线程执行导致界面卡死（导入后刷新图标时尤其明显）。
 #[tauri::command]
-async fn item_icons(data: State<'_, AppData>, state: State<'_, ConfigState>) -> Result<Vec<ItemIcon>, String> {
-    let items = data.store.lock().unwrap().items.clone();
+async fn item_icons(data: State<'_, AppData>, state: State<'_, ConfigState>, ids: Vec<String>) -> Result<Vec<ItemIcon>, String> {
+    // 前端只提交尚未有图标的条目，避免改名、分组调整等刷新重复扫描全部目标。
+    let requested: HashSet<String> = ids.into_iter().collect();
+    let items = data.store.lock().unwrap().items.iter().filter(|item| requested.contains(&item.id)).cloned().collect::<Vec<_>>();
     let cache_dir = state.data_dir.join("icons");
     let _ = fs::create_dir_all(&cache_dir);
     #[cfg(any(windows, target_os = "macos"))]
