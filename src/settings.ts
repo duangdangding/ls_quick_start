@@ -928,6 +928,7 @@ $("#btn-save").addEventListener("click", async () => {
   bindCheck("always-on-top", "alwaysOnTop");
   bindCheck("remember-size", "rememberSize");
   bindCheck("panel-lower-center", "panelLowerCenter");
+  bindCheck("panel-transparent", "panelTransparent");
   $<HTMLInputElement>("#panel-lower-center").addEventListener("change", async (event) => {
     const enabled = (event.currentTarget as HTMLInputElement).checked;
     try {

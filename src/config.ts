@@ -23,6 +23,7 @@ export interface AppConfig {
   alwaysOnTop: boolean;
   rememberSize: boolean;
   panelLowerCenter: boolean; // 主面板每次呼出时定位到当前屏幕中下区域
+  panelTransparent: boolean; // 主面板底色透明，仅在未启用背景图时生效
   windowWidth: number;
   windowHeight: number;
   theme: string; // "dark" | "light"
@@ -97,6 +98,13 @@ export function applyAppearance(cfg: AppConfig): void {
   root.dataset.theme = cfg.theme === "light" ? "light" : "dark";
   root.style.setProperty("--app-font-size", `${cfg.fontSize || 14}px`);
   root.style.fontFamily = cfg.fontFamily || "system-ui";
+  // 只改变主面板底色；设置窗口即使读取同一配置也不跟随透明。
+  if (document.querySelector("#app")) {
+    const hasBackground = !!cfg.background?.enabled && !!cfg.background?.hasImage;
+    root.dataset.panelTransparent = cfg.panelTransparent && !hasBackground ? "on" : "off";
+  } else {
+    delete root.dataset.panelTransparent;
+  }
   // 搜索命中高亮颜色：仅接受 #rrggbb；空/非法 = 跟随主题强调色
   const hl = (cfg.highlightColor || "").trim();
   if (/^#[0-9a-fA-F]{6}$/.test(hl)) {

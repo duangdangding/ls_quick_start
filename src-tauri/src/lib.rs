@@ -110,6 +110,9 @@ struct AppConfig {
     /// 主面板是否固定在当前屏幕的中下区域；默认关闭，保留系统默认位置
     #[serde(default)]
     panel_lower_center: bool,
+    /// 主面板底色透明；仅在未启用背景图时由前端应用
+    #[serde(default)]
+    panel_transparent: bool,
     window_width: i32,
     window_height: i32,
     theme: String,
@@ -213,6 +216,7 @@ impl Default for AppConfig {
             always_on_top: false,
             remember_size: false,
             panel_lower_center: false,
+            panel_transparent: false,
             window_width: 980,
             window_height: 680,
             theme: "dark".into(),
@@ -3283,6 +3287,7 @@ fn recover_unresponsive_panel(app: &tauri::AppHandle, sequence: u64) {
         .title("速启")
         .min_inner_size(700.0, 500.0)
         .resizable(true)
+        .transparent(true)
         .visible(false)
         .always_on_top(always_on_top);
         match builder.build() {

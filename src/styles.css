@@ -332,6 +332,27 @@ button.small { padding: 3px 8px; font-size: 12px; }
 :root[data-effect="apple"] #settings footer { background: color-mix(in srgb, var(--bg-glass) 72%, transparent); }
 :root[data-effect="apple"] .modal { background: color-mix(in srgb, var(--bg) 88%, transparent); }
 :root[data-effect="apple"] .menu { background: color-mix(in srgb, var(--bg) 91%, transparent); }
+/* 原生下拉框的弹出列表不能可靠地透出玻璃材质，使用不透明底色保证选项文字清晰。 */
+:root[data-effect="apple"] select {
+  background-color: #252d3a;
+  color: #edf2f9;
+  color-scheme: dark;
+}
+:root[data-effect="apple"] select option { background-color: #252d3a; color: #edf2f9; }
+:root[data-theme="light"][data-effect="apple"] select {
+  background-color: #f3f6fa;
+  color: #17202d;
+  color-scheme: light;
+}
+:root[data-theme="light"][data-effect="apple"] select option { background-color: #f3f6fa; color: #17202d; }
+
+/* 主面板透明：仅移除无背景图时的窗口底色，保留材质层与控件自身的可读性样式。 */
+:root[data-panel-transparent="on"][data-bg="off"],
+:root[data-panel-transparent="on"][data-bg="off"] body {
+  background: transparent;
+  background-image: none;
+}
+
 .apple-glass-options { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
 .apple-glass-options[hidden] { display: none; }
 .apple-glass-options .field { margin-bottom: 0; }
