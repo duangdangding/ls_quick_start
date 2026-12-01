@@ -917,7 +917,7 @@ loadConfig().then(async (cfg) => {
   appConfig = cfg;
   viewMode = cfg.viewMode === "list" ? "list" : "card";
   applyAppearance(cfg);
-  applyWindowEffect(cfg.windowEffect);
+  applyWindowEffect(cfg.windowEffect, cfg.appleBlur, cfg.appleOpacity);
   await applyWindowBackground(cfg.background, true);
   pinned = cfg.alwaysOnTop;
   render();
@@ -928,7 +928,7 @@ listen<AppConfig>("config-changed", async (event) => {
   appConfig = cfg;
   appConfig = cfg;
   applyAppearance(cfg);
-  applyWindowEffect(cfg.windowEffect);
+  applyWindowEffect(cfg.windowEffect, cfg.appleBlur, cfg.appleOpacity);
   await applyWindowBackground(cfg.background, true);
   const mode: ViewMode = cfg.viewMode === "list" ? "list" : "card";
   const viewChanged = mode !== viewMode;

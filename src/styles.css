@@ -240,6 +240,102 @@ button.small { padding: 3px 8px; font-size: 12px; }
 /* 窗口效果下 --surface 为半透明，悬停提示需要不透明背景才看得清 */
 :root[data-effect]:not([data-effect="default"]) .tip { background: var(--bg); }
 
+/* ---------- Apple 玻璃：原生壁纸烘焙 + 镜面高光 / 发丝边 / 柔光 ---------- */
+:root[data-effect="apple"] {
+  --bg-glass: rgba(13, 18, 27, 0.18);
+  --surface-glass: rgba(33, 40, 53, 0.18);
+  --surface-hi-glass: rgba(57, 66, 82, 0.30);
+  --border: rgba(255, 255, 255, 0.17);
+  --apple-card-start: .09;
+  --apple-card-end: .025;
+  --apple-card-hover-start: .16;
+  --apple-card-hover-end: .06;
+  --apple-header-start: .06;
+  --apple-header-end: .015;
+}
+:root[data-theme="light"][data-effect="apple"] {
+  --bg-glass: rgba(238, 244, 251, 0.18);
+  --surface-glass: rgba(255, 255, 255, 0.24);
+  --surface-hi-glass: rgba(255, 255, 255, 0.38);
+  --border: rgba(31, 45, 61, 0.14);
+}
+:root[data-effect="apple"][data-apple-ready="true"],
+:root[data-effect="apple"][data-apple-ready="true"] body { background: #10151e; }
+:root[data-theme="light"][data-effect="apple"][data-apple-ready="true"],
+:root[data-theme="light"][data-effect="apple"][data-apple-ready="true"] body { background: #e9eff6; }
+.apple-glass-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  transform: translateZ(0);
+}
+.apple-glass-material {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(70deg, rgba(255,255,255,.086) 0%, rgba(255,255,255,.063) 35%, rgba(255,255,255,.039) 62%, rgba(255,255,255,.016) 100%),
+    linear-gradient(180deg, rgba(12,17,25,.06), rgba(12,17,25,.10));
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,.20),
+    inset 0 1px 0 rgba(255,255,255,.32),
+    inset 1px 0 0 rgba(255,255,255,.12),
+    inset 0 -1px 0 rgba(3,8,15,.13);
+}
+:root[data-theme="light"][data-effect="apple"] .apple-glass-material {
+  background:
+    linear-gradient(70deg, rgba(255,255,255,.086) 0%, rgba(255,255,255,.063) 35%, rgba(255,255,255,.039) 62%, rgba(255,255,255,.016) 100%),
+    linear-gradient(180deg, rgba(255,255,255,.08), rgba(255,255,255,.12));
+}
+.apple-glass-material::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 3px;
+  background: linear-gradient(180deg, rgba(255,255,255,.376), rgba(255,255,255,.176) 55%, rgba(255,255,255,.071));
+}
+.apple-glass-material::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  opacity: .025;
+  mix-blend-mode: soft-light;
+  background-image: radial-gradient(rgba(255,255,255,.75) .45px, transparent .65px);
+  background-size: 3px 3px;
+}
+:root[data-effect="apple"] .bg-layer { z-index: 1; }
+:root[data-effect="apple"] #app,
+:root[data-effect="apple"] #settings,
+:root[data-effect="apple"] #game { position: relative; z-index: 2; }
+:root[data-effect="apple"] header,
+:root[data-effect="apple"] #game .game-bar {
+  background: linear-gradient(180deg, rgb(255 255 255 / var(--apple-header-start)), rgb(255 255 255 / var(--apple-header-end)));
+  backdrop-filter: none;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.09);
+}
+:root[data-effect="apple"] .card {
+  background: linear-gradient(140deg, rgb(255 255 255 / var(--apple-card-start)), rgb(255 255 255 / var(--apple-card-end)));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.10), 0 7px 18px rgba(0,0,0,.10);
+}
+:root[data-effect="apple"] .card:hover,
+:root[data-effect="apple"] .card.selected {
+  background: linear-gradient(140deg, rgb(255 255 255 / var(--apple-card-hover-start)), rgb(255 255 255 / var(--apple-card-hover-end)));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 10px 24px rgba(0,0,0,.15);
+}
+:root[data-effect="apple"] .icon { background: rgba(15,20,29,.22); box-shadow: inset 0 1px 0 rgba(255,255,255,.10); }
+:root[data-theme="light"][data-effect="apple"] .icon { background: rgba(255,255,255,.22); }
+:root[data-effect="apple"] #settings footer { background: color-mix(in srgb, var(--bg-glass) 72%, transparent); }
+:root[data-effect="apple"] .modal { background: color-mix(in srgb, var(--bg) 88%, transparent); }
+:root[data-effect="apple"] .menu { background: color-mix(in srgb, var(--bg) 91%, transparent); }
+.apple-glass-options { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.apple-glass-options[hidden] { display: none; }
+.apple-glass-options .field { margin-bottom: 0; }
+
 /* ---------- 设置页：背景图预览与选区编辑器 ---------- */
 .bg-preview {
   position: relative;

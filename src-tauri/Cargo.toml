@@ -1,6 +1,6 @@
 [package]
 name = "suqi"
-version = "0.19.32"
+version = "0.19.33"
 description = "速启 - 快捷启动器"
 authors = ["you"]
 edition = "2021"
@@ -34,9 +34,12 @@ tauri-plugin-updater = "2"
 ureq = "2"
 base64 = "0.22"
 encoding_rs = "0.8"
+# Apple 玻璃背景烘焙：PNG/JPEG 壁纸解码与图像处理
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
 # with_webview 使用平台相关类型，版本需与当前 Tauri / wry 锁定版本一致。
 webview2-com = "=0.39.1"
 windows = "=0.62.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }

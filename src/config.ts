@@ -22,13 +22,16 @@ export interface AppConfig {
   silentStart: boolean;
   alwaysOnTop: boolean;
   rememberSize: boolean;
+  panelLowerCenter: boolean; // 主面板每次呼出时定位到当前屏幕中下区域
   windowWidth: number;
   windowHeight: number;
   theme: string; // "dark" | "light"
   fontFamily: string;
   fontSize: number;
   highlightColor: string; // #rrggbb；空 = 跟随主题强调色
-  windowEffect: string; // "default" | "acrylic" | "vibrancy" | "mica"
+  windowEffect: string; // "default" | "acrylic" | "vibrancy" | "mica" | "apple"
+  appleBlur: number; // Apple 玻璃模糊度：8 - 64 px
+  appleOpacity: number; // Apple 玻璃浓度：10 - 100%
   viewMode: string; // 主面板显示方式："card" 卡片 | "list" 列表
   encryptUnlockMode: string; // 加密解锁策略："always" 每次打开面板都需密码 | "session" 仅重启应用才需密码
   hotkeyUnfocusedBehavior: string; // 面板已显示但未聚焦时按快捷键："front" 置前显示 | "hide" 隐藏面板
@@ -103,12 +106,125 @@ export function applyAppearance(cfg: AppConfig): void {
   }
 }
 
+let appleBackdropEl: HTMLDivElement | null = null;
+let appleMaterialEl: HTMLDivElement | null = null;
+let appleGlassActive = false;
+let appleGlassGeneration = 0;
+let appleGlassTimer: ReturnType<typeof setTimeout> | null = null;
+let appleGlassLastFrame = "";
+let appleGlassBlur = 32;
+let appleGlassOpacity = 60;
+
+const APPLE_STYLE_PROPS = [
+  "--bg-glass", "--surface-glass", "--surface-hi-glass",
+  "--apple-card-start", "--apple-card-end", "--apple-card-hover-start", "--apple-card-hover-end",
+  "--apple-header-start", "--apple-header-end",
+];
+
+function appleParam(value: number, min: number, max: number, fallback: number) {
+  const number = Number(value);
+  return Number.isFinite(number) ? Math.round(Math.max(min, Math.min(max, number))) : fallback;
+}
+
+function ensureAppleGlassLayers() {
+  if (!appleBackdropEl) {
+    appleBackdropEl = document.createElement("div");
+    appleBackdropEl.className = "apple-glass-backdrop";
+    appleBackdropEl.setAttribute("aria-hidden", "true");
+  }
+  if (!appleMaterialEl) {
+    appleMaterialEl = document.createElement("div");
+    appleMaterialEl.className = "apple-glass-material";
+    appleMaterialEl.setAttribute("aria-hidden", "true");
+  }
+  if (!appleBackdropEl.isConnected) document.body.prepend(appleBackdropEl);
+  if (!appleMaterialEl.isConnected) appleBackdropEl.after(appleMaterialEl);
+}
+
+function applyAppleGlassStrength(percent: number) {
+  appleGlassOpacity = appleParam(percent, 10, 100, 60);
+  const strength = appleGlassOpacity / 100;
+  const root = document.documentElement;
+  const light = root.dataset.theme === "light";
+  const alpha = (value: number) => value.toFixed(3);
+  // 60% 对应校准后的默认观感；只改变材质，不重新捕获背景。
+  root.style.setProperty("--bg-glass", light
+    ? `rgba(238, 244, 251, ${alpha(strength * 0.30)})`
+    : `rgba(13, 18, 27, ${alpha(strength * 0.30)})`);
+  root.style.setProperty("--surface-glass", light
+    ? `rgba(255, 255, 255, ${alpha(strength * 0.40)})`
+    : `rgba(33, 40, 53, ${alpha(strength * 0.30)})`);
+  root.style.setProperty("--surface-hi-glass", light
+    ? `rgba(255, 255, 255, ${alpha(strength * 0.63)})`
+    : `rgba(57, 66, 82, ${alpha(strength * 0.50)})`);
+  root.style.setProperty("--apple-card-start", alpha(strength * 0.15));
+  root.style.setProperty("--apple-card-end", alpha(strength * 0.0417));
+  root.style.setProperty("--apple-card-hover-start", alpha(strength * 0.2667));
+  root.style.setProperty("--apple-card-hover-end", alpha(strength * 0.10));
+  root.style.setProperty("--apple-header-start", alpha(strength * 0.10));
+  root.style.setProperty("--apple-header-end", alpha(strength * 0.025));
+  if (appleMaterialEl) appleMaterialEl.style.opacity = String(Math.min(1, strength / 0.60));
+}
+
+function stopAppleGlass() {
+  appleGlassActive = false;
+  appleGlassGeneration += 1;
+  if (appleGlassTimer !== null) clearTimeout(appleGlassTimer);
+  appleGlassTimer = null;
+  appleGlassLastFrame = "";
+  appleBackdropEl?.remove();
+  appleMaterialEl?.remove();
+  delete document.documentElement.dataset.appleReady;
+  for (const property of APPLE_STYLE_PROPS) document.documentElement.style.removeProperty(property);
+}
+
+async function refreshAppleGlass(generation: number) {
+  if (!appleGlassActive || generation !== appleGlassGeneration) return;
+  if (!document.hidden) {
+    try {
+      const b64 = await invoke<string | null>("capture_apple_glass", { blur: appleGlassBlur });
+      if (!appleGlassActive || generation !== appleGlassGeneration) return;
+      // 捕获失败时保留上一帧；首帧失败则显示 Rust 端配置的系统亚克力兜底。
+      if (b64 && b64 !== appleGlassLastFrame) {
+        ensureAppleGlassLayers();
+        appleGlassLastFrame = b64;
+        appleBackdropEl!.style.backgroundImage = `url("data:image/png;base64,${b64}")`;
+        document.documentElement.dataset.appleReady = "true";
+      }
+    } catch { /* 窗口关闭或捕获暂不可用时静默保留下一次重试 */ }
+  }
+  if (appleGlassActive && generation === appleGlassGeneration) {
+    // 串行刷新，避免慢帧堆积；原生窗口隐藏时仅低频检测可见状态。
+    appleGlassTimer = setTimeout(() => void refreshAppleGlass(generation), document.hidden ? 700 : 200);
+  }
+}
+
 /**
- * 窗口材质效果（亚克力/云母/毛玻璃）：把效果名写到 <html data-effect>，
- * 面板背景由 styles.css 里对应的半透明规则接管，透出系统材质。
+ * 窗口材质效果（亚克力/云母/毛玻璃/Apple 玻璃）：把效果名写到 <html data-effect>。
+ * Apple 玻璃额外启动原生壁纸捕获，双尺度模糊、折射和色散在 Rust 后台线程烘焙。
  */
-export function applyWindowEffect(effect: string) {
-  document.documentElement.dataset.effect = effect || "default";
+export function applyWindowEffect(effect: string, blur = 32, opacity = 60) {
+  const next = effect || "default";
+  const nextBlur = appleParam(blur, 8, 64, 32);
+  const blurChanged = nextBlur !== appleGlassBlur;
+  appleGlassBlur = nextBlur;
+  document.documentElement.dataset.effect = next;
+  if (next === "apple" && !isMac) {
+    ensureAppleGlassLayers();
+    applyAppleGlassStrength(opacity);
+    if (!appleGlassActive) {
+      appleGlassActive = true;
+      const generation = ++appleGlassGeneration;
+      void refreshAppleGlass(generation);
+    } else if (blurChanged) {
+      // 作废旧参数的在飞帧，但保留上一张图直到新帧就绪，避免拖动滑杆时闪烁。
+      if (appleGlassTimer !== null) clearTimeout(appleGlassTimer);
+      const generation = ++appleGlassGeneration;
+      void refreshAppleGlass(generation);
+    }
+  } else {
+    stopAppleGlass();
+  }
 }
 
 /**

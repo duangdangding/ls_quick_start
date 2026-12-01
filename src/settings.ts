@@ -148,6 +148,26 @@ const colorInput = $<HTMLInputElement>("#highlight-color");
 const followThemeInput = $<HTMLInputElement>("#highlight-follow");
 const fontSizeInput = $<HTMLInputElement>("#font-size");
 const effectSel = $<HTMLSelectElement>("#window-effect");
+const appleOptions = $<HTMLDivElement>("#apple-glass-options");
+const appleBlurInput = $<HTMLInputElement>("#apple-blur");
+const appleOpacityInput = $<HTMLInputElement>("#apple-opacity");
+
+function previewWindowEffect() {
+  applyWindowEffect(config.windowEffect, config.appleBlur, config.appleOpacity);
+}
+function syncAppleGlassOptions() {
+  appleOptions.hidden = effectSel.value !== "apple";
+  $("#apple-blur-val").textContent = `${config.appleBlur} px`;
+  $("#apple-opacity-val").textContent = `${config.appleOpacity}%`;
+}
+let appleOptionsSyncTimer: ReturnType<typeof setTimeout> | null = null;
+function queueAppleGlassOptionsSync() {
+  if (appleOptionsSyncTimer !== null) clearTimeout(appleOptionsSyncTimer);
+  appleOptionsSyncTimer = setTimeout(() => {
+    void invoke("set_apple_glass_options", { blur: config.appleBlur, opacity: config.appleOpacity })
+      .catch(() => { /* 最终点保存时还会重试 */ });
+  }, 120);
+}
 
 themeSel.addEventListener("change", () => { config.theme = themeSel.value; markDirty(); });
 // 高亮颜色：空 = 跟随主题强调色（勾选框勾上、取色器禁用但保留上次颜色）
@@ -161,9 +181,35 @@ colorInput.addEventListener("input", () => { followThemeInput.checked = false; s
 fontSizeInput.addEventListener("change", () => { config.fontSize = Number(fontSizeInput.value) || 14; markDirty(); });
 effectSel.addEventListener("change", async () => {
   config.windowEffect = effectSel.value;
+  syncAppleGlassOptions();
+  previewWindowEffect();
   // 实时预览
   try { await invoke("set_window_effect", { effect: config.windowEffect }); } catch { /* 保存时还会再应用 */ }
   await invoke("show_panel");
+  markDirty();
+});
+appleBlurInput.addEventListener("input", () => {
+  config.appleBlur = Number(appleBlurInput.value);
+  syncAppleGlassOptions();
+  previewWindowEffect();
+  queueAppleGlassOptionsSync();
+  markDirty();
+});
+appleOpacityInput.addEventListener("input", () => {
+  config.appleOpacity = Number(appleOpacityInput.value);
+  syncAppleGlassOptions();
+  previewWindowEffect();
+  queueAppleGlassOptionsSync();
+  markDirty();
+});
+$("#apple-glass-reset").addEventListener("click", () => {
+  config.appleBlur = 32;
+  config.appleOpacity = 60;
+  appleBlurInput.value = String(config.appleBlur);
+  appleOpacityInput.value = String(config.appleOpacity);
+  syncAppleGlassOptions();
+  previewWindowEffect();
+  queueAppleGlassOptionsSync();
   markDirty();
 });
 
@@ -881,6 +927,16 @@ $("#btn-save").addEventListener("click", async () => {
   bindCheck("silent-start", "silentStart");
   bindCheck("always-on-top", "alwaysOnTop");
   bindCheck("remember-size", "rememberSize");
+  bindCheck("panel-lower-center", "panelLowerCenter");
+  $<HTMLInputElement>("#panel-lower-center").addEventListener("change", async (event) => {
+    const enabled = (event.currentTarget as HTMLInputElement).checked;
+    try {
+      await invoke("set_panel_lower_center", { lowerCenter: enabled });
+      await invoke("show_panel");
+    } catch (e) {
+      await alertDialog(`切换面板位置失败: ${e}`);
+    }
+  });
   bindCheck("run-target-enabled", "runTargetEnabled");
   bindCheck("clear-search-on-reopen", "clearSearchOnReopen");
 
@@ -899,13 +955,18 @@ $("#btn-save").addEventListener("click", async () => {
   colorInput.disabled = !hl;
   fontSizeInput.value = String(config.fontSize);
   effectSel.value = config.windowEffect;
+  config.appleBlur = config.appleBlur ?? 32;
+  config.appleOpacity = config.appleOpacity ?? 60;
+  appleBlurInput.value = String(config.appleBlur);
+  appleOpacityInput.value = String(config.appleOpacity);
+  syncAppleGlassOptions();
 
   renderHotkey();
   refreshConfigDir();
   refreshDbDir();
   refreshDbInfo();
   applyAppearance(config);
-  applyWindowEffect(config.windowEffect);
+  previewWindowEffect();
   initBackground().catch(() => { /* 背景源图读取失败不影响设置页其余功能 */ });
 
   // ---------- 关于 ----------

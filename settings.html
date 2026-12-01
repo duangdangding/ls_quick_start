@@ -45,6 +45,8 @@
           <label>面板</label>
           <label class="check"><input type="checkbox" id="always-on-top" /> 窗口置顶</label>
           <label class="check"><input type="checkbox" id="remember-size" /> 记住窗口大小</label>
+          <label class="check"><input type="checkbox" id="panel-lower-center" /> 主面板位于屏幕中下</label>
+          <small>开启后每次呼出都会重新定位并避开任务栏；关闭后恢复屏幕居中</small>
         </div>
         <div class="field">
           <label>搜索</label>
@@ -108,8 +110,27 @@
             <option value="acrylic" data-win-only>亚克力</option>
             <option value="mica" data-win-only>云母</option>
             <option value="vibrancy">毛玻璃</option>
+            <option value="apple" data-win-only>Apple 玻璃（动态折射）</option>
           </select>
-          <small>切换后呼出主面板可实时预览</small>
+          <small>切换后呼出主面板可实时预览；Apple 玻璃使用系统壁纸生成动态模糊与折射背景</small>
+          <div id="apple-glass-options" class="apple-glass-options" hidden>
+            <label class="field">模糊度
+              <div class="bg-slider-row">
+                <input id="apple-blur" type="range" min="8" max="64" step="1" />
+                <span id="apple-blur-val" class="bg-slider-val">32 px</span>
+              </div>
+            </label>
+            <label class="field">玻璃浓度
+              <div class="bg-slider-row">
+                <input id="apple-opacity" type="range" min="10" max="100" step="1" />
+                <span id="apple-opacity-val" class="bg-slider-val">60%</span>
+              </div>
+            </label>
+            <div class="row">
+              <button id="apple-glass-reset" class="small" type="button">恢复默认玻璃参数</button>
+            </div>
+            <small>模糊度控制背景柔化程度；浓度越低越通透，越高则表面遮盖越明显</small>
+          </div>
         </div>
         <div class="field">
           <label>面板背景</label>

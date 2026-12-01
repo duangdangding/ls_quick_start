@@ -20,6 +20,9 @@ use tauri_plugin_autostart::ManagerExt as AutostartManagerExt;
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
 
+#[cfg(target_os = "windows")]
+mod apple_glass;
+
 const ENCRYPTED_GROUP: &str = "__encrypted__";
 const DB_FILE: &str = "suqi.db";
 const POINTER_FILE: &str = "suqi-data-dir.txt";
@@ -104,6 +107,9 @@ struct AppConfig {
     silent_start: bool,
     always_on_top: bool,
     remember_size: bool,
+    /// 主面板是否固定在当前屏幕的中下区域；默认关闭，保留系统默认位置
+    #[serde(default)]
+    panel_lower_center: bool,
     window_width: i32,
     window_height: i32,
     theme: String,
@@ -111,6 +117,12 @@ struct AppConfig {
     font_size: i32,
     highlight_color: String,
     window_effect: String,
+    /// Apple 玻璃模糊度（物理像素，8 - 64）
+    #[serde(default = "default_apple_blur")]
+    apple_blur: i32,
+    /// Apple 玻璃浓度（百分比，10 - 100）
+    #[serde(default = "default_apple_opacity")]
+    apple_opacity: i32,
     #[serde(default = "default_view_mode")]
     view_mode: String,
     #[serde(default = "default_encrypt_unlock_mode")]
@@ -133,6 +145,9 @@ struct AppConfig {
     db_dir: Option<String>,
     background: BackgroundConfig,
 }
+
+fn default_apple_blur() -> i32 { 32 }
+fn default_apple_opacity() -> i32 { 60 }
 
 /// 主面板显示方式默认值："card" 卡片 | "list" 列表
 fn default_view_mode() -> String { "card".into() }
@@ -197,6 +212,7 @@ impl Default for AppConfig {
             silent_start: false,
             always_on_top: false,
             remember_size: false,
+            panel_lower_center: false,
             window_width: 980,
             window_height: 680,
             theme: "dark".into(),
@@ -204,6 +220,8 @@ impl Default for AppConfig {
             font_size: 14,
             highlight_color: String::new(), // 空 = 跟随主题强调色
             window_effect: "default".into(),
+            apple_blur: default_apple_blur(),
+            apple_opacity: default_apple_opacity(),
             view_mode: "card".into(),
             encrypt_unlock_mode: "session".into(),
             hotkey_unfocused_behavior: "front".into(),
@@ -1880,7 +1898,10 @@ fn save_config(state: State<'_, ConfigState>, app: tauri::AppHandle, config: App
     apply_proxy_env(&config); // 代理设置变更即时生效（影响 updater 插件等读取进程环境变量的网络请求）
     register_hotkey(&app, &config.hotkey)?;
     apply_autostart(&app, config.autostart);
-    if let Some(win) = app.get_webview_window("main") { let _ = win.set_always_on_top(config.always_on_top); }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_always_on_top(config.always_on_top);
+        if config.panel_lower_center { position_main_panel(&win, true); }
+    }
     sync_tray_pinned(&app, config.always_on_top);
     apply_window_effect_all(&app, &config.window_effect, config.theme != "light");
     let _ = app.emit("config-changed", config);
@@ -1977,6 +1998,19 @@ fn get_panel_pinned(state: State<'_, ConfigState>) -> bool {
     state.config.lock().unwrap().always_on_top
 }
 
+#[tauri::command]
+fn set_panel_lower_center(app: tauri::AppHandle, state: State<'_, ConfigState>, lower_center: bool) -> Result<(), String> {
+    let snapshot = {
+        let mut cfg = state.config.lock().unwrap();
+        cfg.panel_lower_center = lower_center;
+        cfg.clone()
+    };
+    save_config_file(&snapshot)?;
+    if let Some(win) = app.get_webview_window("main") { position_main_panel(&win, lower_center); }
+    let _ = app.emit("config-changed", snapshot);
+    Ok(())
+}
+
 // 同步托盘菜单「钉住面板」勾选态
 fn sync_tray_pinned(app: &tauri::AppHandle, pinned: bool) {
     let state = app.state::<ConfigState>();
@@ -1988,7 +2022,7 @@ fn sync_tray_pinned(app: &tauri::AppHandle, pinned: bool) {
 
 #[tauri::command]
 fn set_window_effect(app: tauri::AppHandle, state: State<'_, ConfigState>, effect: String) -> Result<(), String> {
-    const VALID: [&str; 4] = ["default", "acrylic", "vibrancy", "mica"];
+    const VALID: [&str; 5] = ["default", "acrylic", "vibrancy", "mica", "apple"];
     if !VALID.contains(&effect.as_str()) { return Err(format!("未知的窗口效果: {effect}")); }
     let mut cfg = state.config.lock().unwrap();
     cfg.window_effect = effect;
@@ -1997,6 +2031,36 @@ fn set_window_effect(app: tauri::AppHandle, state: State<'_, ConfigState>, effec
     apply_window_effect_all(&app, &cfg_clone.window_effect, cfg_clone.theme != "light");
     let _ = app.emit("config-changed", cfg_clone);
     Ok(())
+}
+
+#[tauri::command]
+fn set_apple_glass_options(app: tauri::AppHandle, state: State<'_, ConfigState>, blur: i32, opacity: i32) -> Result<(), String> {
+    let mut cfg = state.config.lock().unwrap();
+    cfg.apple_blur = blur.clamp(8, 64);
+    cfg.apple_opacity = opacity.clamp(10, 100);
+    let snapshot = cfg.clone();
+    drop(cfg);
+    save_config_file(&snapshot)?;
+    // 仅同步前端参数；不重复调用原生材质，避免拖动滑杆时窗口闪烁。
+    let _ = app.emit("config-changed", snapshot);
+    Ok(())
+}
+
+/// Apple 玻璃：后台捕获当前窗口客户区对应的纯净壁纸并烘焙，前端只接收 PNG。
+#[cfg(target_os = "windows")]
+#[tauri::command]
+async fn capture_apple_glass(window: tauri::WebviewWindow, blur: i32) -> Result<Option<String>, String> {
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?.0 as isize;
+    let blur = blur.clamp(8, 64);
+    tauri::async_runtime::spawn_blocking(move || apple_glass::capture_base64(hwnd, blur))
+        .await
+        .map_err(|e| format!("Apple 玻璃背景任务失败：{e}"))
+}
+
+#[cfg(not(target_os = "windows"))]
+#[tauri::command]
+async fn capture_apple_glass(_window: tauri::WebviewWindow, _blur: i32) -> Result<Option<String>, String> {
+    Ok(None)
 }
 
 #[tauri::command]
@@ -3262,6 +3326,32 @@ fn log_unresponsive_panel_state(app: &tauri::AppHandle, sequence: u64) {
     ));
 }
 
+/// 将主面板放到当前显示器工作区的中下位置，并确保整个窗口不越过工作区边界。
+/// lower_center=false 用于用户主动关闭选项时恢复普通居中；默认启动与呼出不改动原位置。
+fn position_main_panel(win: &tauri::WebviewWindow, lower_center: bool) {
+    if !lower_center {
+        let _ = win.center();
+        return;
+    }
+    let monitor = win.current_monitor().ok().flatten()
+        .or_else(|| win.primary_monitor().ok().flatten());
+    let Some(monitor) = monitor else { let _ = win.center(); return; };
+    let Ok(window_size) = win.outer_size() else { return };
+    let work_area = monitor.work_area();
+    let work_x = i64::from(work_area.position.x);
+    let work_y = i64::from(work_area.position.y);
+    let work_w = i64::from(work_area.size.width);
+    let work_h = i64::from(work_area.size.height);
+    let window_w = i64::from(window_size.width);
+    let window_h = i64::from(window_size.height);
+    let x = (work_x + (work_w - window_w) / 2)
+        .clamp(work_x, (work_x + work_w - window_w).max(work_x));
+    // 面板中心位于工作区约 60% 高度处；小屏幕或超大窗口时贴齐可用边界。
+    let desired_y = work_y + work_h * 3 / 5 - window_h / 2;
+    let y = desired_y.clamp(work_y, (work_y + work_h - window_h).max(work_y));
+    let _ = win.set_position(tauri::PhysicalPosition::new(x as i32, y as i32));
+}
+
 /// 正常显隐不重载。正常前端应答通常在 50ms 内；超过 300ms 未应答才认定 WebView2 卡住并重建。
 fn show_main_panel(app: &tauri::AppHandle) {
     let Some(win) = app.get_webview_window("main") else { return };
@@ -3270,6 +3360,10 @@ fn show_main_panel(app: &tauri::AppHandle) {
         let result = win.unminimize();
         panel_log(app, "backend-unminimize", &format!("result={result:?}"));
     }
+    let lower_center = app.try_state::<ConfigState>()
+        .map(|state| state.config.lock().unwrap().panel_lower_center)
+        .unwrap_or(false);
+    if lower_center { position_main_panel(&win, true); }
     if !win.is_visible().unwrap_or(false) {
         let sequence = PANEL_OPERATION_SEQUENCE.fetch_add(1, Ordering::SeqCst) + 1;
         panel_log(app, "backend-show-before", &format!("sequence={sequence}"));
@@ -3345,6 +3439,8 @@ fn apply_window_effect(win: &tauri::WebviewWindow, effect: &str, dark: bool) {
             "acrylic" => { let color = if dark { (28, 28, 44, 140) } else { (240, 241, 245, 140) }; let _ = window_vibrancy::apply_acrylic(win, Some(color)); }
             "mica" => { let _ = window_vibrancy::apply_mica(win, Some(dark)); }
             "vibrancy" => { let color = if dark { (22, 22, 34, 110) } else { (239, 241, 245, 110) }; let _ = window_vibrancy::apply_blur(win, Some(color)); }
+            // Apple 玻璃优先显示原生捕获并烘焙的壁纸；捕获失败时保留这层系统亚克力兜底。
+            "apple" => { let color = if dark { (18, 22, 30, 70) } else { (240, 245, 252, 70) }; let _ = window_vibrancy::apply_acrylic(win, Some(color)); }
             _ => {}
         }
     }
@@ -3355,7 +3451,7 @@ fn apply_window_effect(win: &tauri::WebviewWindow, effect: &str, dark: bool) {
         let material = match effect {
             "acrylic" => Some(window_vibrancy::NSVisualEffectMaterial::Sidebar),
             "mica" => Some(window_vibrancy::NSVisualEffectMaterial::UnderWindowBackground),
-            "vibrancy" => Some(window_vibrancy::NSVisualEffectMaterial::HudWindow),
+            "vibrancy" | "apple" => Some(window_vibrancy::NSVisualEffectMaterial::HudWindow),
             _ => None,
         };
         if let Some(m) = material { let _ = window_vibrancy::apply_vibrancy(win, m, None, Some(10.0)); }
@@ -3493,8 +3589,8 @@ pub fn run() {
             list_data, searchable_items, save_item, delete_item, delete_items, move_items, open_item, create_group, rename_group,
             delete_group, save_group_order, save_item_order, unlock_encrypted, lock_encrypted, reset_password, clear_encrypted, scan_desktop, scan_folder, scan_start_menu,
             import_scanned, delete_shortcut_files, export_items, item_icons, prepare_dropped, get_config, save_config, get_db_info, run_target,
-            show_panel, hide_panel, panel_diagnostic, panel_shown_ready, panel_health_ready, window_shown_ready, set_panel_pinned, get_panel_pinned, set_window_effect,
-            get_config_dir, get_db_dir, set_data_dirs,
+            show_panel, hide_panel, panel_diagnostic, panel_shown_ready, panel_health_ready, window_shown_ready, set_panel_pinned, get_panel_pinned, set_panel_lower_center, set_window_effect,
+            capture_apple_glass, set_apple_glass_options, get_config_dir, get_db_dir, set_data_dirs,
             import_background_source, read_background_source, save_background_cache,
             get_background_cache, set_background_config, clear_background_image,
             update_install_kind, portable_update_begin, portable_update_download, http_get_text,
@@ -3547,6 +3643,9 @@ pub fn run() {
                 let _ = win.set_always_on_top(always_on_top);
                 if remember_size && window_width > 0 && window_height > 0 {
                     let _ = win.set_size(tauri::PhysicalSize::new(window_width, window_height));
+                }
+                if app.state::<ConfigState>().config.lock().unwrap().panel_lower_center {
+                    position_main_panel(&win, true);
                 }
                 apply_window_effect(&win, &window_effect_cfg, theme_dark);
                 // 窗口默认隐藏（visible: false），非静默启动时在这里统一显示，避免启动闪现。

@@ -661,7 +661,7 @@ window.addEventListener("resize", resize);
 
 // ---------- 启动 ----------
 loadConfig()
-  .then((cfg) => { applyAppearance(cfg); applyWindowEffect(cfg.windowEffect); })
+  .then((cfg) => { applyAppearance(cfg); applyWindowEffect(cfg.windowEffect, cfg.appleBlur, cfg.appleOpacity); })
   .catch(() => {});
 resize();
 // 先同步摆球：图标是异步加载的，若等它回来再摆球，首帧渲染时场上为空，
